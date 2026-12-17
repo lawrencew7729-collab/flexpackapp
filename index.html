@@ -6,8 +6,9 @@
     <title>FlexPack Project Manager</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- Supabase JS SDK -->
-    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <!-- FlexPack API shim (Cloudflare Worker + D1 + R2 backend) -->
+    <script>window.FLEXPACK_API_BASE = 'https://flexpack-api.lawrence-6a1.workers.dev';</script>
+    <script src="worker/flexpack-api-shim.js"></script>
     <style>
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: transparent; }
@@ -41,7 +42,7 @@
     <div id="auth-view" class="absolute inset-0 z-50">
         
         <!-- ===== TOP 50% — Full Background Image ===== -->
-        <div class="h-1/2 relative overflow-hidden" style="background: url('https://i.imgur.com/jFLABWl.png') center/cover no-repeat, #1a1a2e;">
+        <div class="h-1/2 relative overflow-hidden" style="background: url('assets/flexpack-bg.png') center/cover no-repeat, #1a1a2e;">
             <div class="absolute inset-0 bg-gradient-to-b from-black/50 via-black/25 to-black/0"></div>
         </div>
         
@@ -49,7 +50,7 @@
         <div class="h-1/2 bg-white flex flex-col items-center px-6 md:px-10 pt-4 relative z-10 overflow-y-auto">
             <!-- Logo -->
             <div class="flex justify-center mb-1">
-                <img src="https://i.imgur.com/cHHfOpw.png" alt="FlexPack Logo" class="h-[72px] w-auto object-contain" onerror="this.onerror=null; this.outerHTML='<div class=\\'font-extrabold text-3xl\\'><span class=\\'text-[#00AEEF]\\'>Flex</span><span class=\\'text-gray-400\\'>Pack</span></div>'"/>
+                <img src="assets/flexpack-logo.png" alt="FlexPack Logo" class="h-[72px] w-auto object-contain" onerror="this.style.display='none'"/>
             </div>
             <p id="auth-title" class="text-slate-400 mb-6 text-xs tracking-widest uppercase">System Login</p>
 
@@ -73,7 +74,7 @@
 
         <!-- Mobile Header -->
         <div class="md:hidden flex items-center justify-between p-3 bg-white border-b border-slate-200 z-20">
-            <img src="https://i.imgur.com/cHHfOpw.png" alt="FlexPack Logo" class="h-8 w-auto object-contain" onerror="this.onerror=null; this.outerHTML='<div class=\\'font-extrabold text-lg\\'><span class=\\'text-[#00AEEF]\\'>Flex</span><span class=\\'text-gray-400\\'>Pack</span></div>'"/>
+            <img src="assets/flexpack-logo.png" alt="FlexPack Logo" class="h-8 w-auto object-contain" onerror="this.style.display='none'"/>
             <button onclick="toggleMobileMenu(true)" class="p-1.5 -mr-1 text-slate-600 hover:bg-slate-100 rounded-lg">
                 <i data-lucide="menu" class="w-5 h-5"></i>
             </button>
@@ -85,7 +86,7 @@
         <!-- Sidebar -->
         <div id="sidebar" class="fixed inset-y-0 left-0 z-40 w-56 bg-white border-r border-slate-200 flex flex-col shadow-xl md:shadow-sm transform -translate-x-full transition-transform duration-300 ease-in-out md:relative md:translate-x-0">
             <div class="p-5 border-b border-slate-100 flex justify-between items-center">
-                <img src="https://i.imgur.com/cHHfOpw.png" alt="FlexPack Logo" class="h-8 w-auto object-contain" onerror="this.onerror=null; this.outerHTML='<div class=\\'font-extrabold text-xl\\'><span class=\\'text-[#00AEEF]\\'>Flex</span><span class=\\'text-gray-400\\'>Pack</span></div>'"/>
+                <img src="assets/flexpack-logo.png" alt="FlexPack Logo" class="h-8 w-auto object-contain" onerror="this.style.display='none'"/>
                 <button class="md:hidden p-1 text-slate-500 hover:bg-slate-100 rounded-md" onclick="toggleMobileMenu(false)">
                     <i data-lucide="x" class="w-5 h-5"></i>
                 </button>
@@ -141,12 +142,12 @@
     <!-- ================= SCRIPT ================= -->
     <script>
         // ============================================
-        // SUPABASE CLIENT
+        // BACKEND CLIENT (Cloudflare Worker: D1 + R2)
         // ============================================
-        const SUPABASE_URL = 'https://utexuyhtfitsmpxebonj.supabase.co';
-        const SUPABASE_ANON_KEY = 'sb_publishable_dIdfukjl8XMhcZGIj1p_pQ_KMvbdWgJ';
-        const { createClient } = supabase;
-        const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const FLEXPACK_API_BASE = 'https://flexpack-api.lawrence-6a1.workers.dev';
+        window.FLEXPACK_API_BASE = FLEXPACK_API_BASE;
+        // NOTE: shim script loads before this block, so read the base from it
+        const sb = window.CreateFlexpackClient();
 
         // ============================================
         // STATE
@@ -226,7 +227,7 @@
         }
 
         // ============================================
-        // SUPABASE HELPERS
+        // DATA HELPERS
         // ============================================
         async function supabaseQuery(table, options = {}) {
             const { select = '*', eq, order, limit, single } = options;

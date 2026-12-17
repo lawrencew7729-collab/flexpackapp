@@ -1,0 +1,9 @@
+# local dev helpers / scratch files (not part of the deployed app)
+check_v2.py
+eval.py
+flexpack-current.html
+flexpack/
+_test.png
+node_modules/
+.vercel/
+.dev.vars

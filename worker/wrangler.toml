@@ -1,0 +1,13 @@
+name = "flexpack-api"
+main = "src/index.js"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "flexpack-db"
+database_id = "8299670b-3600-42b5-9d30-f82e362df5d2"
+
+[[r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "flexpack-photos"
