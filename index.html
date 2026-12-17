@@ -531,27 +531,8 @@
                     });
                 }
 
-                // Reports list
-                let reportsHTML = '';
-                if (reports && reports.length > 0) {
-                    reports.forEach(r => {
-                        reportsHTML += `
-                            <div class="bg-white border border-slate-200 rounded-xl p-2.5">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div class="flex-1 min-w-0">
-                                        <div class="flex items-center gap-1.5 mb-0.5">
-                                            <span class="text-[10px] font-medium text-slate-600">${r.projects?.name || 'General'}</span>
-                                            ${r.company ? `<span class="text-[10px] px-1 py-0.5 rounded-full bg-blue-100 text-blue-600">${r.company}${r.guests ? ` (${r.guests})` : ''}</span>` : ''}
-                                        </div>
-                                        <p class="text-xs text-slate-700">${r.content}</p>
-                                    </div>
-                                    <span class="text-[10px] text-slate-400 whitespace-nowrap">${formatDate(r.report_date)}</span>
-                                </div>
-                            </div>`;
-                    });
-                } else {
-                    reportsHTML = `<div class="text-center py-4 text-slate-400 text-xs">No reports yet.</div>`;
-                }
+                // Reports -> monthly calendar for this employee
+                const reportsHTML = buildMonthCalendar(username, reports || []);
 
                 container.innerHTML = `
                     <div class="space-y-4 animate-fade-in">
@@ -583,10 +564,10 @@
                             <div class="space-y-2">${attentionHTML}</div>
                         </div>
 
-                        <!-- Daily Reports -->
+                        <!-- Daily Reports Calendar -->
                         <div>
                             <h3 class="text-sm font-bold text-slate-700 mb-2">📋 Daily Reports (${reportCount})</h3>
-                            <div class="space-y-2">${reportsHTML}</div>
+                            ${reportsHTML}
                         </div>
                     </div>`;
                 lucide.createIcons();
@@ -909,13 +890,7 @@
                     timelineHTML = `<div class="text-center py-8 text-slate-400"><i data-lucide="history" class="w-8 h-8 mx-auto mb-2 opacity-50"></i><p class="text-xs">No updates yet. Add the first one!</p></div>`;
                 } else {
                     timeline.forEach((r, idx) => {
-                        let mediaHTML = '';
-                        if (r.attachment_url) {
-                            const isImg = r.attachment_url.match(/\.(jpg|jpeg|png|gif|webp|bmp)$/i);
-                            mediaHTML = isImg
-                                ? `<img src="${r.attachment_url}" alt="${r.attachment_name || 'Photo'}" class="w-full max-h-72 object-cover rounded-lg mt-2 border cursor-pointer" onclick="window.open('${r.attachment_url}','_blank')" onerror="this.style.display='none'">`
-                                : `<a href="${r.attachment_url}" target="_blank" class="inline-flex items-center text-xs text-[#00AEEF] mt-2 hover:underline"><i data-lucide="paperclip" class="w-3 h-3 mr-1"></i>${r.attachment_name || 'View File'}</a>`;
-                        }
+                        const mediaHTML = photoThumbs(reportPhotos(r), 'h-20 w-20');
                         const isLast = idx === timeline.length - 1;
                         timelineHTML += `
                             <div class="relative pl-6 ${isLast ? '' : 'pb-4'}">
@@ -1010,11 +985,9 @@
                                 </div>
                                 <div>
                                     <label class="text-[10px] text-slate-500 font-medium mb-1 block">Photo (optional)</label>
-                                    <input type="file" id="update-photo" accept="image/*" capture="environment"
+                                    <input type="file" id="update-photo" accept="image/*" capture="environment" multiple
                                            class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#00AEEF] file:text-white">
-                                    <div id="update-photo-preview" class="hidden mt-2">
-                                        <img id="update-preview-img" class="w-full max-h-40 object-cover rounded-lg border">
-                                    </div>
+                                    <div id="update-photo-preview" class="hidden mt-2 flex flex-wrap gap-2"></div>
                                 </div>
                                 <div class="flex gap-2 justify-end">
                                     <button type="button" onclick="closeUpdateModal()" class="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
@@ -1102,24 +1075,25 @@
             const dateVal = document.getElementById('update-date').value;
             const company = document.getElementById('update-company').value.trim();
             const fileInput = document.getElementById('update-photo');
-            const file = fileInput.files[0];
+            const files = [...(fileInput.files || [])];
             if (!content || !selectedProjectId) return;
 
             showLoading('Saving update...');
             try {
-                let attachmentUrl = '';
-                let attachmentName = '';
-                if (file) {
-                    const fileName = `update_${Date.now()}_${file.name}`;
+                const urls = [];
+                let firstName = '';
+                for (let i = 0; i < files.length; i++) {
+                    const f = files[i];
+                    const fileName = `update_${Date.now()}_${i}_${f.name}`;
                     const { error: uploadError } = await sb.storage
                         .from('flexpack-photos')
-                        .upload(fileName, file, { cacheControl: '3600', upsert: false });
+                        .upload(fileName, f, { cacheControl: '3600', upsert: false });
                     if (uploadError) throw uploadError;
                     const { data: { publicUrl } } = sb.storage
                         .from('flexpack-photos')
                         .getPublicUrl(fileName);
-                    attachmentUrl = publicUrl;
-                    attachmentName = file.name;
+                    urls.push(publicUrl);
+                    if (i === 0) firstName = f.name;
                 }
 
                 await supabaseInsert('daily_reports', [{
@@ -1128,8 +1102,9 @@
                     company,
                     guests: 0,
                     content,
-                    attachment_url: attachmentUrl,
-                    attachment_name: attachmentName,
+                    attachment_url: urls[0] || '',
+                    attachment_name: firstName,
+                    attachment_urls: urls.length ? JSON.stringify(urls) : '',
                     time_slot: document.getElementById('update-time').value || '',
                     report_date: dateVal || localISO(new Date())
                 }]);
@@ -1275,80 +1250,102 @@
             return `${y}-${m}-${dd}`;
         }
 
-        // Week calendar (Mon-Sun) for the daily report history.
-        function buildWeekCalendar(reports) {
+        // All photo URLs for a daily_reports row (multi-photo aware,
+        // backwards-compatible with the old single attachment_url column).
+        function reportPhotos(r) {
+            let urls = [];
+            if (r.attachment_urls) {
+                try {
+                    const arr = JSON.parse(r.attachment_urls);
+                    if (Array.isArray(arr)) urls = arr.filter(Boolean);
+                } catch (e) { /* fall through */ }
+            }
+            if (!urls.length && r.attachment_url) urls = [r.attachment_url];
+            return urls;
+        }
+
+        // Small thumbnail strip (app view) — 3-up grid, not full-width.
+        function photoThumbs(urls, sizeClass) {
+            if (!urls || !urls.length) return '';
+            const cls = sizeClass || 'h-20 w-20';
+            return `<div class="flex flex-wrap gap-1.5 mt-2">` +
+                urls.map(u => `<img src="${u}" class="${cls} object-cover rounded-lg border cursor-pointer"
+                    onclick="window.open('${u}','_blank')" onerror="this.style.display='none'">`).join('') +
+                `</div>`;
+        }
+
+        // Month calendar for an employee's daily reports (click a day -> openDayReport).
+        window.__empCalState = window.__empCalState || {};
+        function buildMonthCalendar(username, reports) {
+            // per-employee month offset (default 0 = this month)
+            const key = username;
+            const offset = window.__empCalState[key] || 0;
             const base = new Date();
             base.setHours(0, 0, 0, 0);
-            // Monday of the week containing `base`, shifted by reportWeekOffset weeks
-            const dow = (base.getDay() + 6) % 7; // 0 = Monday
-            const monday = new Date(base);
-            monday.setDate(base.getDate() - dow + reportWeekOffset * 7);
+            const first = new Date(base.getFullYear(), base.getMonth() + offset, 1);
+            const year = first.getFullYear();
+            const month = first.getMonth();
 
-            // Count reports per day
             const counts = {};
             (reports || []).forEach(r => {
                 const d = (r.report_date || '').slice(0, 10);
                 if (d) counts[d] = (counts[d] || 0) + 1;
             });
 
+            const firstDow = (new Date(year, month, 1).getDay() + 6) % 7; // Mon=0
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
             const todayStr = localISO(base);
-            const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+            const monthNames = ['January','February','March','April','May','June',
+                                'July','August','September','October','November','December'];
+
+            let head = '';
+            ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(d => {
+                head += `<div class="text-center text-[9px] text-slate-400 py-1">${d}</div>`;
+            });
 
             let cells = '';
-            for (let i = 0; i < 7; i++) {
-                const d = new Date(monday);
-                d.setDate(monday.getDate() + i);
-                const iso = localISO(d);
+            for (let i = 0; i < firstDow; i++) cells += '<div></div>';
+            for (let day = 1; day <= daysInMonth; day++) {
+                const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                 const n = counts[iso] || 0;
                 const isToday = iso === todayStr;
-                const isSel = iso === reportDayFilter;
-                const cls = isSel
-                    ? 'bg-[#00AEEF] text-white border-[#00AEEF]'
+                const cls = n > 0
+                    ? 'bg-[#00AEEF] text-white border-[#00AEEF] hover:bg-[#0095cc]'
                     : isToday
                         ? 'bg-sky-50 border-[#00AEEF] text-[#00AEEF]'
-                        : n > 0
-                            ? 'bg-white border-slate-200 text-slate-700 hover:bg-sky-50'
-                            : 'bg-slate-50 border-slate-100 text-slate-400';
+                        : 'bg-slate-50 border-slate-100 text-slate-400';
                 cells += `
-                    <button onclick="setReportDay('${iso}')" class="relative flex flex-col items-center justify-center rounded-lg border ${cls} py-1.5 px-1 transition-colors">
-                        <span class="text-[9px] opacity-70">${dayNames[i]}</span>
-                        <span class="text-sm font-semibold leading-tight">${d.getDate()}</span>
-                        ${n > 0 ? `<span class="absolute top-0.5 right-1 w-1.5 h-1.5 rounded-full ${isSel ? 'bg-white' : 'bg-[#00AEEF]'}"></span>` : ''}
+                    <button ${n > 0 ? `onclick="openDayReport('${username}','${iso}')"` : 'disabled'}
+                            class="relative rounded-lg border ${cls} py-1.5 text-xs font-semibold transition-colors ${n>0?'cursor-pointer':'cursor-default'}">
+                        ${day}
+                        ${n > 0 ? `<span class="absolute -top-1 -right-1 bg-white text-[#00AEEF] text-[8px] font-bold rounded-full w-4 h-4 flex items-center justify-center border border-[#00AEEF]">${n}</span>` : ''}
                     </button>`;
             }
-
-            const weekStart = localISO(monday);
-            const weekEndD = new Date(monday); weekEndD.setDate(monday.getDate() + 6);
-            const weekEnd = localISO(weekEndD);
-            const label = reportWeekOffset === 0
-                ? 'This Week'
-                : reportWeekOffset === -1
-                    ? 'Last Week'
-                    : `${reportWeekOffset * -1} weeks ago`;
 
             return `
                 <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-3">
                     <div class="flex items-center justify-between mb-2">
-                        <button onclick="shiftReportWeek(-1)" class="text-slate-500 hover:text-[#00AEEF] px-1">
+                        <button onclick="shiftEmpMonth('${username}',-1)" class="text-slate-500 hover:text-[#00AEEF] px-2">
                             <i data-lucide="chevron-left" class="w-4 h-4"></i>
                         </button>
-                        <div class="text-center">
-                            <div class="text-xs font-semibold text-slate-700">${label}</div>
-                            <div class="text-[10px] text-slate-400">${weekStart} → ${weekEnd}</div>
-                        </div>
-                        <button onclick="shiftReportWeek(1)" class="text-slate-500 hover:text-[#00AEEF] px-1">
+                        <div class="text-sm font-semibold text-slate-700">${monthNames[month]} ${year}</div>
+                        <button onclick="shiftEmpMonth('${username}',1)" class="text-slate-500 hover:text-[#00AEEF] px-2">
                             <i data-lucide="chevron-right" class="w-4 h-4"></i>
                         </button>
                     </div>
                     <div class="grid grid-cols-7 gap-1">
+                        ${head}
                         ${cells}
                     </div>
-                    ${reportDayFilter ? `
-                    <div class="mt-2 text-center">
-                        <button onclick="clearReportDay()" class="text-[10px] text-[#00AEEF] hover:underline">Show all days</button>
-                    </div>` : ''}
                 </div>`;
         }
+
+        window.shiftEmpMonth = function (username, delta) {
+            window.__empCalState = window.__empCalState || {};
+            window.__empCalState[username] = (window.__empCalState[username] || 0) + delta;
+            selectEmployee(username);
+        };
 
         window.shiftReportWeek = function (delta) {
             reportWeekOffset += delta;
@@ -1364,6 +1361,75 @@
             renderContent();
         };
 
+        // Month calendar for the Daily Report page (employee's own reports).
+        // Cells show a dot when entries exist; clicking a day filters the list.
+        function buildReportMonthCalendar(reports, projects) {
+            const base = new Date();
+            base.setHours(0, 0, 0, 0);
+            const monthDate = new Date(base.getFullYear(), base.getMonth() + reportWeekOffset, 1);
+            const year = monthDate.getFullYear();
+            const month = monthDate.getMonth();
+
+            const counts = {};
+            (reports || []).forEach(r => {
+                const d = (r.report_date || '').slice(0, 10);
+                if (d) counts[d] = (counts[d] || 0) + 1;
+            });
+
+            const firstDow = (new Date(year, month, 1).getDay() + 6) % 7; // Mon=0
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const todayStr = localISO(base);
+            const monthNames = ['January','February','March','April','May','June',
+                                'July','August','September','October','November','December'];
+
+            let head = '';
+            ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(d => {
+                head += `<div class="text-center text-[9px] text-slate-400 py-1">${d}</div>`;
+            });
+
+            let cells = '';
+            for (let i = 0; i < firstDow; i++) cells += '<div></div>';
+            for (let day = 1; day <= daysInMonth; day++) {
+                const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const n = counts[iso] || 0;
+                const isToday = iso === todayStr;
+                const isSel = iso === reportDayFilter;
+                const cls = isSel
+                    ? 'bg-[#00AEEF] text-white border-[#00AEEF]'
+                    : isToday
+                        ? 'bg-sky-50 border-[#00AEEF] text-[#00AEEF]'
+                        : n > 0
+                            ? 'bg-white border-slate-200 text-slate-700 hover:bg-sky-50'
+                            : 'bg-slate-50 border-slate-100 text-slate-400';
+                cells += `
+                    <button onclick="setReportDay('${iso}')" class="relative rounded-lg border ${cls} py-1.5 text-xs font-semibold transition-colors">
+                        ${day}
+                        ${n > 0 ? `<span class="absolute top-0.5 right-1 w-1.5 h-1.5 rounded-full ${isSel ? 'bg-white' : 'bg-[#00AEEF]'}"></span>` : ''}
+                    </button>`;
+            }
+
+            return `
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-3">
+                    <div class="flex items-center justify-between mb-2">
+                        <button onclick="shiftReportWeek(-1)" class="text-slate-500 hover:text-[#00AEEF] px-2">
+                            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                        </button>
+                        <div class="text-sm font-semibold text-slate-700">${monthNames[month]} ${year}</div>
+                        <button onclick="shiftReportWeek(1)" class="text-slate-500 hover:text-[#00AEEF] px-2">
+                            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-7 gap-1">
+                        ${head}
+                        ${cells}
+                    </div>
+                    ${reportDayFilter ? `
+                    <div class="mt-2 text-center">
+                        <button onclick="clearReportDay()" class="text-[10px] text-[#00AEEF] hover:underline">Show all days</button>
+                    </div>` : ''}
+                </div>`;
+        }
+
         // Open a modal with one person's daily report for a given day
         // (clicked from a project timeline entry).
         window.openDayReport = async function (username, date) {
@@ -1378,10 +1444,7 @@
                 hideLoading();
 
                 const list = (rows || []).map(r => {
-                    let media = '';
-                    if (r.attachment_url) {
-                        media = `<img src="${r.attachment_url}" class="w-full max-h-56 object-cover rounded-lg mt-2 border" onerror="this.style.display='none'">`;
-                    }
+                    const media = photoThumbs(reportPhotos(r), 'h-24 w-24');
                     return `
                         <div class="border border-slate-200 rounded-lg p-3">
                             <div class="flex items-center gap-2 flex-wrap mb-1">
@@ -1433,8 +1496,8 @@
                 .eq('username', currentUser.username)
                 .order('created_at', { ascending: false });
 
-            // ---------- WEEK CALENDAR ----------
-            const cal = buildWeekCalendar(reports || []);
+            // ---------- MONTH CALENDAR ----------
+            const cal = buildReportMonthCalendar(reports || [], projects || []);
 
             // Filter list by selected day (if any)
             const visible = reportDayFilter
@@ -1444,13 +1507,7 @@
             let reportsHTML = '';
             if (visible.length > 0) {
                 visible.forEach(r => {
-                    let attachmentHTML = '';
-                    if (r.attachment_url) {
-                        const isImg = r.attachment_url.match(/\.(jpg|jpeg|png|gif|webp|bmp)$/i);
-                        attachmentHTML = isImg
-                            ? `<img src="${r.attachment_url}" alt="${r.attachment_name || 'Photo'}" class="w-full h-32 object-cover rounded-lg mt-2 border" onerror="this.style.display='none'">`
-                            : `<a href="${r.attachment_url}" target="_blank" class="inline-flex items-center text-xs text-[#00AEEF] mt-2 hover:underline"><i data-lucide="paperclip" class="w-3 h-3 mr-1"></i>${r.attachment_name || 'View File'}</a>`;
-                    }
+                    const attachmentHTML = photoThumbs(reportPhotos(r), 'h-20 w-20');
                     reportsHTML += `
                         <div class="bg-white border border-slate-200 rounded-xl p-3">
                             <div class="flex items-start justify-between">
@@ -1504,12 +1561,10 @@
                         </div>
                         <textarea id="report-content" required rows="4" placeholder="What happened at this time? (activity description)" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none"></textarea>
                         <div>
-                            <label class="text-[10px] text-slate-500 font-medium mb-1 block">Photo</label>
-                            <input type="file" id="report-attachment" accept="image/*" capture="environment"
+                            <label class="text-[10px] text-slate-500 font-medium mb-1 block">Photos <span class="text-slate-300">(can select multiple)</span></label>
+                            <input type="file" id="report-attachment" accept="image/*" capture="environment" multiple
                                    class="w-full text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#00AEEF] file:text-white hover:file:bg-[#0095cc]">
-                            <div id="report-attach-preview" class="hidden mt-2">
-                                <img id="report-attach-img" class="w-full h-32 object-cover rounded-lg border">
-                            </div>
+                            <div id="report-attach-preview" class="hidden mt-2 flex flex-wrap gap-2"></div>
                         </div>
                         <button type="submit" class="bg-[#00AEEF] hover:bg-[#0095cc] text-white text-xs font-semibold px-4 py-1.5 rounded-lg transition-colors">
                             <i data-lucide="send" class="w-3 h-3 inline mr-0.5"></i> Submit Report
@@ -1537,23 +1592,25 @@
             const company = document.getElementById('report-company').value.trim();
             const guests = parseInt(document.getElementById('report-guests').value) || 0;
             const fileInput = document.getElementById('report-attachment');
-            const file = fileInput.files[0];
+            const files = [...(fileInput.files || [])];
 
             showLoading('Submitting report...');
             try {
-                let attachmentUrl = '';
-                let attachmentName = '';
-                if (file) {
-                    const fileName = `report_${Date.now()}_${file.name}`;
+                // Upload all selected photos
+                const urls = [];
+                let firstName = '';
+                for (let i = 0; i < files.length; i++) {
+                    const f = files[i];
+                    const fileName = `report_${Date.now()}_${i}_${f.name}`;
                     const { error: uploadError } = await sb.storage
                         .from('flexpack-photos')
-                        .upload(fileName, file, { cacheControl: '3600', upsert: false });
+                        .upload(fileName, f, { cacheControl: '3600', upsert: false });
                     if (uploadError) throw uploadError;
                     const { data: { publicUrl } } = sb.storage
                         .from('flexpack-photos')
                         .getPublicUrl(fileName);
-                    attachmentUrl = publicUrl;
-                    attachmentName = file.name;
+                    urls.push(publicUrl);
+                    if (i === 0) firstName = f.name;
                 }
 
                 await supabaseInsert('daily_reports', [{
@@ -1562,8 +1619,9 @@
                     company,
                     guests,
                     content,
-                    attachment_url: attachmentUrl,
-                    attachment_name: attachmentName,
+                    attachment_url: urls[0] || '',
+                    attachment_name: firstName,
+                    attachment_urls: urls.length ? JSON.stringify(urls) : '',
                     time_slot: document.getElementById('report-time').value || '',
                     report_date: document.getElementById('report-date').value || localISO(new Date())
                 }]);
@@ -1572,6 +1630,7 @@
                 document.getElementById('report-guests').value = '';
                 document.getElementById('report-attachment').value = '';
                 document.getElementById('report-attach-preview').classList.add('hidden');
+                document.getElementById('report-attach-preview').innerHTML = '';
                 showToast('Update saved!');
                 await renderContent();
             } catch (err) {
@@ -1664,31 +1723,44 @@
                 }
             }
             if (e.target.id === 'report-attachment') {
-                const file = e.target.files[0];
+                const files = [...(e.target.files || [])];
                 const preview = document.getElementById('report-attach-preview');
-                const img = document.getElementById('report-attach-img');
-                if (file && file.type.startsWith('image/')) {
-                    const reader = new FileReader();
-                    reader.onload = function(ev) {
-                        img.src = ev.target.result;
-                        preview.classList.remove('hidden');
-                    };
-                    reader.readAsDataURL(file);
+                if (!preview) return;
+                preview.innerHTML = '';
+                const imgs = files.filter(f => f.type.startsWith('image/'));
+                if (imgs.length) {
+                    preview.classList.remove('hidden');
+                    imgs.forEach(f => {
+                        const reader = new FileReader();
+                        reader.onload = function (ev) {
+                            const el = document.createElement('img');
+                            el.src = ev.target.result;
+                            el.className = 'h-24 w-24 object-cover rounded-lg border';
+                            preview.appendChild(el);
+                        };
+                        reader.readAsDataURL(f);
+                    });
                 } else {
                     preview.classList.add('hidden');
                 }
             }
             if (e.target.id === 'update-photo') {
-                const file = e.target.files[0];
+                const files = [...(e.target.files || [])];
                 const preview = document.getElementById('update-photo-preview');
-                const img = document.getElementById('update-preview-img');
-                if (file) {
-                    const reader = new FileReader();
-                    reader.onload = function(ev) {
-                        img.src = ev.target.result;
-                        preview.classList.remove('hidden');
-                    };
-                    reader.readAsDataURL(file);
+                if (!preview) return;
+                preview.innerHTML = '';
+                if (files.length) {
+                    preview.classList.remove('hidden');
+                    files.forEach(f => {
+                        const reader = new FileReader();
+                        reader.onload = function (ev) {
+                            const el = document.createElement('img');
+                            el.src = ev.target.result;
+                            el.className = 'h-20 w-20 object-cover rounded-lg border';
+                            preview.appendChild(el);
+                        };
+                        reader.readAsDataURL(f);
+                    });
                 } else {
                     preview.classList.add('hidden');
                 }
@@ -1916,31 +1988,30 @@
                         ],
                     }));
 
-                    // photo (if any)
-                    if (r.attachment_url) {
-                        const img = await fetchImageBytes(r.attachment_url);
-                        if (img) {
-                            // scale to max 480px wide, preserve aspect
-                            const maxW = 480;
+                    // photos (all of them, small thumbnails — 3 per row)
+                    const photos = reportPhotos(r);
+                    if (photos.length) {
+                        const imgRuns = [];
+                        for (const url of photos) {
+                            const img = await fetchImageBytes(url);
+                            if (!img) continue;
+                            // Small: max 200px wide so 3 fit per A4 row (text width ~642px)
+                            const maxW = 200;
                             const scale = img.w > maxW ? maxW / img.w : 1;
-                            const w = Math.round(img.w * scale);
-                            const h = Math.round(img.h * scale);
+                            const w = Math.max(1, Math.round(img.w * scale));
+                            const h = Math.max(1, Math.round(img.h * scale));
                             try {
-                                children.push(new Paragraph({
-                                    children: [ new ImageRun({
-                                        data: img.data,
-                                        transformation: { width: w, height: h },
-                                    }) ],
-                                    spacing: { after: 120 },
+                                imgRuns.push(new ImageRun({
+                                    data: img.data,
+                                    transformation: { width: w, height: h },
                                 }));
-                            } catch (e) {
-                                children.push(new Paragraph({
-                                    children: [ new TextRun({ text: `[photo: ${r.attachment_name || 'image'}]`, italics: true, size: 20 }) ],
-                                }));
-                            }
-                        } else {
+                                imgRuns.push(new TextRun({ text: '  ', size: 16 }));
+                            } catch (e) { /* skip bad image */ }
+                        }
+                        if (imgRuns.length) {
                             children.push(new Paragraph({
-                                children: [ new TextRun({ text: `[photo: ${r.attachment_name || r.attachment_url}]`, italics: true, size: 20 }) ],
+                                children: imgRuns,
+                                spacing: { after: 120 },
                             }));
                         }
                     }
