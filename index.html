@@ -6,9 +6,10 @@
     <title>FlexPack Project Manager</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/docx@7.8.2/build/index.js"></script>
     <!-- FlexPack API shim (Cloudflare Worker + D1 + R2 backend) -->
     <script>window.FLEXPACK_API_BASE = 'https://flexpack-api.lawrence-6a1.workers.dev';</script>
-    <script src="worker/flexpack-api-shim.js"></script>
+    <script src="worker/flexpack-api-shim.js?v=2"></script>
     <style>
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: transparent; }
@@ -647,7 +648,12 @@
 
             return `
                 <div class="space-y-4 animate-fade-in">
-                    <h2 class="text-lg font-bold text-slate-800">📋 All Daily Reports</h2>
+                    <div class="flex items-center justify-between flex-wrap gap-2">
+                        <h2 class="text-lg font-bold text-slate-800">📋 All Daily Reports</h2>
+                        <button onclick="exportAllReports()" class="text-xs px-3 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+                            <i data-lucide="download" class="w-3 h-3 inline mr-0.5"></i> Export All (Word)
+                        </button>
+                    </div>
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                         ${gridHTML}
                     </div>
@@ -726,6 +732,17 @@
                         .select('id', { count: 'exact', head: true })
                         .eq('project_id', p.id);
 
+                    const { data: latest } = await sb.from('daily_reports')
+                        .select('id, content, report_date, attachment_url, username')
+                        .eq('project_id', p.id)
+                        .order('report_date', { ascending: false })
+                        .limit(1);
+
+                    const latestRow = latest && latest.length ? latest[0] : null;
+                    const latestPreview = latestRow
+                        ? (latestRow.content || '').replace(/\s+/g, ' ').slice(0, 70) + ((latestRow.content || '').length > 70 ? '…' : '')
+                        : '';
+
                     listHTML += `
                         <div onclick="selectProject(${p.id})" class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 hover:shadow-md transition-all cursor-pointer">
                             <div class="flex items-start justify-between">
@@ -738,6 +755,11 @@
                                     p.status === 'completed' ? 'bg-blue-100 text-blue-700' : 'bg-yellow-100 text-yellow-700'
                                 }">${p.status}</span>
                             </div>
+                            ${latestRow ? `
+                            <div class="mt-2 pt-2 border-t border-slate-100 flex items-start gap-1.5">
+                                <span class="text-[#00AEEF] mt-0.5">${latestRow.attachment_url ? '<i data-lucide="image" class="w-3 h-3"></i>' : '<i data-lucide="message-square" class="w-3 h-3"></i>'}</span>
+                                <p class="text-[11px] text-slate-500 flex-1 min-w-0"><span class="text-slate-400">${formatDate(latestRow.report_date)}:</span> ${latestPreview}</p>
+                            </div>` : ''}
                             <div class="flex items-center gap-3 mt-3 text-xs text-slate-400">
                                 <span><i data-lucide="list-todo" class="w-3 h-3 inline mr-0.5"></i> ${taskCount} tasks</span>
                                 <span><i data-lucide="user" class="w-3 h-3 inline mr-0.5"></i> ${p.created_by}</span>
@@ -825,6 +847,12 @@
                     .eq('project_id', projectId)
                     .order('due_date', { ascending: true });
 
+                // Project timeline = all daily_reports for this project, newest first
+                const { data: timeline } = await sb.from('daily_reports')
+                    .select('*')
+                    .eq('project_id', projectId)
+                    .order('report_date', { ascending: false });
+
                 let taskHTML = '';
                 if (!tasks || tasks.length === 0) {
                     taskHTML = `<div class="text-center py-8 text-slate-400"><i data-lucide="list-checks" class="w-8 h-8 mx-auto mb-2 opacity-50"></i><p class="text-xs">No tasks yet.</p></div>`;
@@ -855,6 +883,37 @@
                     });
                 }
 
+                // ===== PROJECT TIMELINE (daily_reports) =====
+                let timelineHTML = '';
+                if (!timeline || timeline.length === 0) {
+                    timelineHTML = `<div class="text-center py-8 text-slate-400"><i data-lucide="history" class="w-8 h-8 mx-auto mb-2 opacity-50"></i><p class="text-xs">No updates yet. Add the first one!</p></div>`;
+                } else {
+                    timeline.forEach((r, idx) => {
+                        let mediaHTML = '';
+                        if (r.attachment_url) {
+                            const isImg = r.attachment_url.match(/\.(jpg|jpeg|png|gif|webp|bmp)$/i);
+                            mediaHTML = isImg
+                                ? `<img src="${r.attachment_url}" alt="${r.attachment_name || 'Photo'}" class="w-full max-h-72 object-cover rounded-lg mt-2 border cursor-pointer" onclick="window.open('${r.attachment_url}','_blank')" onerror="this.style.display='none'">`
+                                : `<a href="${r.attachment_url}" target="_blank" class="inline-flex items-center text-xs text-[#00AEEF] mt-2 hover:underline"><i data-lucide="paperclip" class="w-3 h-3 mr-1"></i>${r.attachment_name || 'View File'}</a>`;
+                        }
+                        const isLast = idx === timeline.length - 1;
+                        timelineHTML += `
+                            <div class="relative pl-6 ${isLast ? '' : 'pb-4'}">
+                                <span class="absolute left-0 top-1 w-2.5 h-2.5 rounded-full bg-[#00AEEF] ring-4 ring-sky-100"></span>
+                                ${isLast ? '' : '<span class="absolute left-[4px] top-4 bottom-0 w-0.5 bg-slate-200"></span>'}
+                                <div class="bg-white border border-slate-200 rounded-xl p-3">
+                                    <div class="flex items-center gap-2 mb-1">
+                                        <span class="text-[10px] font-semibold text-[#00AEEF]">${formatDate(r.report_date || r.created_at)}${r.time_slot ? ' · ' + r.time_slot : ''}</span>
+                                        <span class="text-[10px] text-slate-400"><i data-lucide="user" class="w-3 h-3 inline mr-0.5"></i>${r.username}</span>
+                                        ${r.company ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">${r.company}${r.guests ? ` (${r.guests} guests)` : ''}</span>` : ''}
+                                    </div>
+                                    <p class="text-sm text-slate-800 whitespace-pre-wrap">${r.content || ''}</p>
+                                    ${mediaHTML}
+                                </div>
+                            </div>`;
+                    });
+                }
+
                 container.innerHTML = `
                     <div class="space-y-4 animate-fade-in">
                         <div class="flex items-center gap-2 mb-2">
@@ -871,17 +930,77 @@
                             }">${project.status}</span>
                         </div>
 
-                        <div class="flex gap-2">
-                            <button onclick="showTaskModal()" class="bg-[#00AEEF] hover:bg-[#0095cc] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
-                                <i data-lucide="plus" class="w-3 h-3 inline mr-0.5"></i> Add Task
+                        <div class="flex gap-2 flex-wrap">
+                            <button onclick="showUpdateModal()" class="bg-[#00AEEF] hover:bg-[#0095cc] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
+                                <i data-lucide="plus" class="w-3 h-3 inline mr-0.5"></i> Add Update
+                            </button>
+                            <button onclick="showTaskModal()" class="text-xs px-3 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+                                <i data-lucide="list-todo" class="w-3 h-3 inline mr-0.5"></i> Add Task
                             </button>
                             <button onclick="showStatusModal()" class="text-xs px-3 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
                                 <i data-lucide="settings" class="w-3 h-3 inline mr-0.5"></i> Status
                             </button>
+                            <button onclick="exportProjectTimeline(${projectId})" class="text-xs px-3 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+                                <i data-lucide="download" class="w-3 h-3 inline mr-0.5"></i> Export Timeline (Word)
+                            </button>
                         </div>
 
-                        <div class="space-y-2">
-                            ${taskHTML}
+                        <!-- TIMELINE -->
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-700 mb-2 flex items-center gap-1.5">
+                                <i data-lucide="history" class="w-4 h-4 text-[#00AEEF]"></i> Timeline
+                                <span class="text-[10px] font-normal text-slate-400">${timeline ? timeline.length : 0} updates</span>
+                            </h3>
+                            <div>${timelineHTML}</div>
+                        </div>
+
+                        <!-- TASKS -->
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-700 mb-2 flex items-center gap-1.5">
+                                <i data-lucide="list-todo" class="w-4 h-4 text-[#00AEEF]"></i> Tasks
+                                <span class="text-[10px] font-normal text-slate-400">${tasks ? tasks.length : 0}</span>
+                            </h3>
+                            <div class="space-y-2">
+                                ${taskHTML}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Add Update Modal -->
+                    <div id="update-modal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-50 hidden p-4" onclick="if(event.target===this)closeUpdateModal()">
+                        <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+                            <h3 class="font-bold text-slate-800 mb-4">Add Update</h3>
+                            <form onsubmit="createUpdate(event)" class="space-y-3">
+                                <textarea id="update-desc" rows="3" required placeholder="What happened at the site? Problem found, what is pending, client request..." class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none"></textarea>
+                                <div class="flex gap-2">
+                                    <div class="flex-1">
+                                        <label class="text-[10px] text-slate-500 font-medium mb-1 block">Date</label>
+                                        <input type="date" id="update-date" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                                    </div>
+                                    <div class="w-28">
+                                        <label class="text-[10px] text-slate-500 font-medium mb-1 block">Time</label>
+                                        <input type="time" id="update-time" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                                    </div>
+                                </div>
+                                <div class="flex gap-2">
+                                    <div class="flex-1">
+                                        <label class="text-[10px] text-slate-500 font-medium mb-1 block">Company / Client</label>
+                                        <input type="text" id="update-company" placeholder="optional" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] text-slate-500 font-medium mb-1 block">Photo (optional)</label>
+                                    <input type="file" id="update-photo" accept="image/*" capture="environment"
+                                           class="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#00AEEF] file:text-white">
+                                    <div id="update-photo-preview" class="hidden mt-2">
+                                        <img id="update-preview-img" class="w-full max-h-40 object-cover rounded-lg border">
+                                    </div>
+                                </div>
+                                <div class="flex gap-2 justify-end">
+                                    <button type="button" onclick="closeUpdateModal()" class="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>
+                                    <button type="submit" class="px-4 py-1.5 bg-[#00AEEF] text-white text-xs font-semibold rounded-lg hover:bg-[#0095cc]">Save Update</button>
+                                </div>
+                            </form>
                         </div>
                     </div>
 
@@ -939,6 +1058,69 @@
         }
         function closeTaskModal() {
             document.getElementById('task-modal').classList.add('hidden');
+        }
+
+        // ===== Add Update (project timeline) =====
+        function showUpdateModal() {
+            document.getElementById('update-modal').classList.remove('hidden');
+            document.getElementById('update-date').value = new Date().toISOString().split('T')[0];
+            document.getElementById('update-desc').focus();
+        }
+        function closeUpdateModal() {
+            document.getElementById('update-modal').classList.add('hidden');
+            document.getElementById('update-desc').value = '';
+            document.getElementById('update-company').value = '';
+            document.getElementById('update-photo').value = '';
+            document.getElementById('update-time').value = '';
+            const prev = document.getElementById('update-photo-preview');
+            if (prev) prev.classList.add('hidden');
+        }
+
+        async function createUpdate(e) {
+            e.preventDefault();
+            const content = document.getElementById('update-desc').value.trim();
+            const dateVal = document.getElementById('update-date').value;
+            const company = document.getElementById('update-company').value.trim();
+            const fileInput = document.getElementById('update-photo');
+            const file = fileInput.files[0];
+            if (!content || !selectedProjectId) return;
+
+            showLoading('Saving update...');
+            try {
+                let attachmentUrl = '';
+                let attachmentName = '';
+                if (file) {
+                    const fileName = `update_${Date.now()}_${file.name}`;
+                    const { error: uploadError } = await sb.storage
+                        .from('flexpack-photos')
+                        .upload(fileName, file, { cacheControl: '3600', upsert: false });
+                    if (uploadError) throw uploadError;
+                    const { data: { publicUrl } } = sb.storage
+                        .from('flexpack-photos')
+                        .getPublicUrl(fileName);
+                    attachmentUrl = publicUrl;
+                    attachmentName = file.name;
+                }
+
+                await supabaseInsert('daily_reports', [{
+                    username: currentUser.username,
+                    project_id: selectedProjectId,
+                    company,
+                    guests: 0,
+                    content,
+                    attachment_url: attachmentUrl,
+                    attachment_name: attachmentName,
+                    time_slot: document.getElementById('update-time').value || '',
+                    report_date: dateVal || new Date().toISOString().split('T')[0]
+                }]);
+
+                closeUpdateModal();
+                showToast('Update added!');
+                await selectProject(selectedProjectId);
+            } catch (err) {
+                showToast('Error: ' + err.message, true);
+            }
+            hideLoading();
         }
         function showStatusModal() {
             document.getElementById('status-modal').classList.remove('hidden');
@@ -1087,7 +1269,8 @@
                         <div class="bg-white border border-slate-200 rounded-xl p-3">
                             <div class="flex items-start justify-between">
                                 <div class="flex-1 min-w-0">
-                                    <div class="flex items-center gap-2 mb-1">
+                                    <div class="flex items-center gap-2 mb-1 flex-wrap">
+                                        ${r.time_slot ? `<span class="text-[10px] font-semibold text-[#00AEEF]">${r.time_slot}</span>` : ''}
                                         <span class="text-xs font-medium text-slate-600">${r.projects?.name || 'General'}</span>
                                         ${r.company ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium"><i data-lucide="building" class="w-3 h-3 inline mr-0.5"></i>${r.company}${r.guests ? ` (${r.guests} guests)` : ''}</span>` : ''}
                                     </div>
@@ -1108,6 +1291,16 @@
 
                     <form onsubmit="submitReport(event)" class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-3">
                         <h3 class="text-sm font-semibold text-slate-700">New Report</h3>
+                        <div class="flex gap-2">
+                            <div class="flex-1">
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">Time</label>
+                                <input type="time" id="report-time" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                            <div class="flex-1">
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">Date</label>
+                                <input type="date" id="report-date" value="${today}" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                        </div>
                         <select id="report-project" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
                             <option value="">General (no project)</option>
                             ${projects ? projects.map(p => `<option value="${p.id}">${p.name}</option>`).join('') : ''}
@@ -1122,10 +1315,28 @@
                                 <input type="number" id="report-guests" min="0" placeholder="0" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
                             </div>
                         </div>
-                        <textarea id="report-content" required rows="4" placeholder="What did you work on today?" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none"></textarea>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">PIC</label>
+                                <input type="text" id="report-pic" placeholder="e.g. Mr. Wenjun" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">Machine Model</label>
+                                <input type="text" id="report-machine" placeholder="e.g. END OF LINE H" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">S/N</label>
+                                <input type="text" id="report-serial" placeholder="Serial number" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                            <div>
+                                <label class="text-[10px] text-slate-500 font-medium mb-1 block">Task / Objective</label>
+                                <input type="text" id="report-task" placeholder="e.g. Get training with Huayan Robotic team" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none">
+                            </div>
+                        </div>
+                        <textarea id="report-content" required rows="4" placeholder="What happened at this time? (activity description)" class="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-[#00AEEF] outline-none"></textarea>
                         <div>
-                            <label class="text-[10px] text-slate-500 font-medium mb-1 block">Attachment (photo / file)</label>
-                            <input type="file" id="report-attachment" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+                            <label class="text-[10px] text-slate-500 font-medium mb-1 block">Photo</label>
+                            <input type="file" id="report-attachment" accept="image/*" capture="environment"
                                    class="w-full text-sm file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#00AEEF] file:text-white hover:file:bg-[#0095cc]">
                             <div id="report-attach-preview" class="hidden mt-2">
                                 <img id="report-attach-img" class="w-full h-32 object-cover rounded-lg border">
@@ -1136,8 +1347,15 @@
                         </button>
                     </form>
 
-                    <div class="space-y-2">
+                    <div class="flex items-center justify-between flex-wrap gap-2">
                         <h3 class="text-sm font-semibold text-slate-700">Previous Reports</h3>
+                        <div class="flex gap-2">
+                            <button onclick="exportDailyReport()" class="text-xs px-3 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors">
+                                <i data-lucide="download" class="w-3 h-3 inline mr-0.5"></i> Export Daily (Word)
+                            </button>
+                        </div>
+                    </div>
+                    <div class="space-y-2">
                         ${reportsHTML}
                     </div>
                 </div>`;
@@ -1177,14 +1395,23 @@
                     content,
                     attachment_url: attachmentUrl,
                     attachment_name: attachmentName,
-                    report_date: new Date().toISOString().split('T')[0]
+                    time_slot: document.getElementById('report-time').value || '',
+                    pic: document.getElementById('report-pic').value.trim(),
+                    machine_model: document.getElementById('report-machine').value.trim(),
+                    serial_no: document.getElementById('report-serial').value.trim(),
+                    task_objective: document.getElementById('report-task').value.trim(),
+                    report_date: document.getElementById('report-date').value || new Date().toISOString().split('T')[0]
                 }]);
                 document.getElementById('report-content').value = '';
                 document.getElementById('report-company').value = '';
                 document.getElementById('report-guests').value = '';
                 document.getElementById('report-attachment').value = '';
+                document.getElementById('report-pic').value = '';
+                document.getElementById('report-machine').value = '';
+                document.getElementById('report-serial').value = '';
+                document.getElementById('report-task').value = '';
                 document.getElementById('report-attach-preview').classList.add('hidden');
-                showToast('Report submitted!');
+                showToast('Update saved!');
                 await renderContent();
             } catch (err) {
                 showToast('Error: ' + err.message, true);
@@ -1280,6 +1507,21 @@
                 const preview = document.getElementById('report-attach-preview');
                 const img = document.getElementById('report-attach-img');
                 if (file && file.type.startsWith('image/')) {
+                    const reader = new FileReader();
+                    reader.onload = function(ev) {
+                        img.src = ev.target.result;
+                        preview.classList.remove('hidden');
+                    };
+                    reader.readAsDataURL(file);
+                } else {
+                    preview.classList.add('hidden');
+                }
+            }
+            if (e.target.id === 'update-photo') {
+                const file = e.target.files[0];
+                const preview = document.getElementById('update-photo-preview');
+                const img = document.getElementById('update-preview-img');
+                if (file) {
                     const reader = new FileReader();
                     reader.onload = function(ev) {
                         img.src = ev.target.result;
@@ -1406,6 +1648,238 @@
             }
             hideLoading();
         }
+
+        // ============================================
+        // WORD (.docx) EXPORT
+        // ============================================
+        // Fetches a photo URL and returns { data: ArrayBuffer, type }
+        // so it can be embedded into the .docx as an ImageRun.
+        async function fetchImageBytes(url) {
+            try {
+                const res = await fetch(url);
+                if (!res.ok) return null;
+                const buf = await res.arrayBuffer();
+                const type = (res.headers.get('content-type') || 'image/jpeg').split(';')[0];
+                let w = 300, h = 200;
+                // Peek dimensions for a sensible aspect ratio
+                try {
+                    const blob = new Blob([buf], { type });
+                    const bmp = await createImageBitmap(blob);
+                    w = bmp.width; h = bmp.height;
+                    bmp.close();
+                } catch (e) { /* keep defaults */ }
+                return { data: buf, type, w, h };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function toDocxFilename(base) {
+            return base.replace(/[^a-z0-9\-_:]+/gi, '_').replace(/_+/g, '_').slice(0, 80) + '.docx';
+        }
+
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = filename;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+        }
+
+        // Build the .docx and return { blob, filename }
+        async function buildDocx(rows, titleText) {
+            const { Document, Packer, Paragraph, TextRun, ImageRun,
+                    Table, TableRow, TableCell, WidthType, AlignmentType, HeadingLevel,
+                    BorderStyle, PageBreak } = docx;
+
+            const children = [];
+
+            // ---------- Title ----------
+            children.push(new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [ new TextRun({ text: titleText, bold: true, size: 52, font: 'Arial' }) ],
+                spacing: { after: 200 },
+            }));
+
+            // ---------- Header metadata (from the first row of each day/group) ----------
+            // Group rows by report_date, newest first (rows are already sorted).
+            const dayMap = new Map();
+            for (const r of rows) {
+                const d = r.report_date || (r.created_at || '').slice(0, 10) || 'Unknown';
+                if (!dayMap.has(d)) dayMap.set(d, []);
+                dayMap.get(d).push(r);
+            }
+
+            const first = rows[0] || {};
+            const metaPairs = [
+                ['Customer', first.company || ''],
+                ['PIC', first.pic || ''],
+                ['Machine Model', first.machine_model || ''],
+                ['S/N', first.serial_no || ''],
+                ['Date', [...dayMap.keys()].join(', ')],
+                ['By', [...new Set(rows.map(r => r.username).filter(Boolean))].join(', ')],
+                ['Task', first.task_objective || ''],
+            ];
+
+            for (const [k, v] of metaPairs) {
+                children.push(new Paragraph({
+                    spacing: { after: 60 },
+                    children: [
+                        new TextRun({ text: k + ': ', bold: true, size: 24, font: 'Arial' }),
+                        new TextRun({ text: v || '', size: 24, font: 'Arial' }),
+                    ],
+                }));
+            }
+
+            children.push(new Paragraph({ text: '', spacing: { after: 120 } }));
+
+            // ---------- Timeline: grouped by date ----------
+            const dayKeys = [...dayMap.keys()].sort().reverse();
+            for (const day of dayKeys) {
+                // Date header
+                children.push(new Paragraph({
+                    spacing: { before: 200, after: 80 },
+                    children: [ new TextRun({ text: day, bold: true, size: 28, font: 'Arial' }) ],
+                }));
+
+                const dayRows = dayMap.get(day).slice().sort((a, b) => {
+                    const ta = a.time_slot || '';
+                    const tb = b.time_slot || '';
+                    if (ta !== tb) return ta < tb ? -1 : 1;
+                    return (a.id || 0) - (b.id || 0);
+                });
+
+                for (const r of dayRows) {
+                    // time + content
+                    children.push(new Paragraph({
+                        spacing: { before: 100, after: 40 },
+                        children: [
+                            ...(r.time_slot ? [new TextRun({ text: r.time_slot + '  ', bold: true, size: 24, font: 'Arial' })] : []),
+                            new TextRun({ text: (r.content || '').replace(/\n/g, ' '), size: 24, font: 'Arial' }),
+                        ],
+                    }));
+
+                    // photo (if any)
+                    if (r.attachment_url) {
+                        const img = await fetchImageBytes(r.attachment_url);
+                        if (img) {
+                            // scale to max 480px wide, preserve aspect
+                            const maxW = 480;
+                            const scale = img.w > maxW ? maxW / img.w : 1;
+                            const w = Math.round(img.w * scale);
+                            const h = Math.round(img.h * scale);
+                            try {
+                                children.push(new Paragraph({
+                                    children: [ new ImageRun({
+                                        data: img.data,
+                                        transformation: { width: w, height: h },
+                                    }) ],
+                                    spacing: { after: 120 },
+                                }));
+                            } catch (e) {
+                                children.push(new Paragraph({
+                                    children: [ new TextRun({ text: `[photo: ${r.attachment_name || 'image'}]`, italics: true, size: 20 }) ],
+                                }));
+                            }
+                        } else {
+                            children.push(new Paragraph({
+                                children: [ new TextRun({ text: `[photo: ${r.attachment_name || r.attachment_url}]`, italics: true, size: 20 }) ],
+                            }));
+                        }
+                    }
+                }
+            }
+
+            const doc = new Document({
+                sections: [{
+                    properties: {
+                        page: {
+                            size: { width: 11906, height: 16838 }, // A4
+                            margin: { top: 1440, right: 1138, bottom: 720, left: 1138 },
+                        },
+                    },
+                    children,
+                }],
+            });
+
+            const blob = await Packer.toBlob(doc);
+            return blob;
+        }
+
+        // Export the current user's full daily report history.
+        window.exportDailyReport = async function () {
+            try {
+                showLoading('Building Word document...');
+                const { data: rows } = await sb.from('daily_reports')
+                    .select('*')
+                    .eq('username', currentUser.username)
+                    .order('report_date', { ascending: false });
+
+                if (!rows || !rows.length) {
+                    hideLoading();
+                    return showToast('No reports to export', true);
+                }
+
+                const blob = await buildDocx(rows, 'Daily Report');
+                const today = new Date().toISOString().slice(0, 10);
+                downloadBlob(blob, toDocxFilename(`Daily Report ${currentUser.username} ${today}`));
+                hideLoading();
+                showToast('Word document downloaded');
+            } catch (err) {
+                hideLoading();
+                showToast('Export failed: ' + err.message, true);
+            }
+        };
+
+        // Export ALL reports from all users (admin view).
+        window.exportAllReports = async function () {
+            try {
+                showLoading('Building Word document (all reports)...');
+                const { data: rows } = await sb.from('daily_reports')
+                    .select('*')
+                    .order('report_date', { ascending: false });
+
+                if (!rows || !rows.length) {
+                    hideLoading();
+                    return showToast('No reports to export', true);
+                }
+
+                const blob = await buildDocx(rows, 'All Daily Reports');
+                const today = new Date().toISOString().slice(0, 10);
+                downloadBlob(blob, toDocxFilename(`All Daily Reports ${today}`));
+                hideLoading();
+                showToast('Word document downloaded');
+            } catch (err) {
+                hideLoading();
+                showToast('Export failed: ' + err.message, true);
+            }
+        };
+
+        // Export a single project's full timeline.
+        window.exportProjectTimeline = async function (projectId) {
+            try {
+                showLoading('Building project timeline...');
+                const { data: project } = await sb.from('projects').select('*').eq('id', projectId).single();
+                const { data: rows } = await sb.from('daily_reports')
+                    .select('*')
+                    .eq('project_id', projectId)
+                    .order('report_date', { ascending: false });
+
+                if (!rows || !rows.length) {
+                    hideLoading();
+                    return showToast('No timeline entries for this project', true);
+                }
+
+                const blob = await buildDocx(rows, `${project.name} — Timeline`);
+                const today = new Date().toISOString().slice(0, 10);
+                downloadBlob(blob, toDocxFilename(`Timeline ${project.name} ${today}`));
+                hideLoading();
+                showToast('Project timeline downloaded');
+            } catch (err) {
+                hideLoading();
+                showToast('Export failed: ' + err.message, true);
+            }
+        };
     </script>
 </body>
 </html>

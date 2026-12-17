@@ -74,7 +74,9 @@
     }
 
     order(by, opts) {
-      this._order = { by, asc: !(opts && opts.asc === false) };
+      // supabase-js uses { ascending: false }. Accept both spellings.
+      const asc = opts && opts.ascending === false ? false : !(opts && opts.asc === false);
+      this._order = { by, asc };
       return this;
     }
 

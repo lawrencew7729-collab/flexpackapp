@@ -7,3 +7,4 @@ _test.png
 node_modules/
 .vercel/
 .dev.vars
+.hermes/

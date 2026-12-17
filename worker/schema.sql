@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS daily_reports (
   content TEXT DEFAULT '',
   attachment_url TEXT DEFAULT '',
   attachment_name TEXT DEFAULT '',
+  time_slot TEXT DEFAULT '',
+  pic TEXT DEFAULT '',
+  machine_model TEXT DEFAULT '',
+  serial_no TEXT DEFAULT '',
+  task_objective TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 
